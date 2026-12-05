@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Acceptance tests (F8, D-028 to D-030): the Gherkin scenarios in Features/ run with Reqnroll on xUnit and
+    drive the real HTTP API in memory. Feature tags become xUnit "Category" traits, so
+    a Category filter on smoke, AC1, concurrency, security and so on selects scenarios.
+  -->
+  <PropertyGroup>
+    <!--
+      CA1707: step and hook names may use underscores.
+      CA1515/CA2007/CA1861: public binding types, no ConfigureAwait and inline arrays are normal in tests.
+      CA1001/CA1063/CA1816: the scenario context is disposed by the AfterScenario hook, which the analyzers do not see.
+      CA1859: tests deliberately hold implementations through the Core interfaces they implement.
+    -->
+    <NoWarn>$(NoWarn);CA1707;CA1515;CA2007;CA1861;CA1001;CA1063;CA1816;CA1859</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Reqnroll.xUnit" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CourseRegistration.Api\CourseRegistration.Api.csproj" />
+    <ProjectReference Include="..\..\src\CourseRegistration.Infrastructure\CourseRegistration.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!--
+      One copy of the in-memory host and of the invariant oracle serves both test projects, so the
+      acceptance scenarios and the xUnit tests check the same rules against the same host set-up.
+    -->
+    <Compile Include="..\CourseRegistration.Tests\Support\ApiFactory.cs" Link="Shared\ApiFactory.cs" />
+    <Compile Include="..\CourseRegistration.Tests\Support\InvariantChecker.cs" Link="Shared\InvariantChecker.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Reqnroll" />
+  </ItemGroup>
+</Project>

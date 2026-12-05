@@ -1,0 +1,50 @@
+Fault-injection check (NF-02) against the Reqnroll acceptance suite, run 2026-12-05 (90 scenario executions).
+Same method as fault-injection.txt: one deliberate bug at a time, rebuild, run, restore and touch the file.
+M4 is the known equivalent mutant (see fault-injection.txt). M7 is new: the SelfOrAdmin ownership check
+accepts any learner who has a record; only the HTTP-level suites can see it.
+Output lists up to 6 failing scenarios per mutation.
+
+== M1 overbooking (< becomes <=): Failed:    31, Passed:    59
+A drop by a learner who never registered is rejected and changes nothing
+A duplicate request from a waitlisted learner keeps a single entry and its position
+A learner who dropped may register again and joins the back of the waitlist
+A removed learner is not promoted later, even after regaining eligibility
+A removed learner who regains eligibility must request again and joins the back
+A repeated drop is rejected and changes nothing
+== M2 promotion ignores prerequisites: Failed:     5, Passed:    85
+A removed learner is not promoted later, even after regaining eligibility
+A removed learner who regains eligibility must request again and joins the back
+An ineligible learner at the head of the waitlist is skipped and removed
+Several ineligible learners at the head are all skipped in a single drop
+The seat stays open when no waitlisted learner is eligible
+== M3 LIFO instead of FIFO: Failed:    10, Passed:    80
+A removed learner is not promoted later, even after regaining eligibility
+A removed learner who regains eligibility must request again and joins the back
+A repeated drop never triggers a second promotion
+An ineligible learner at the head of the waitlist is skipped and removed
+Dropping promotes the earliest waitlisted learner
+Mixed parallel drops and enrollments keep the registration invariants
+== M4 evaluates learners behind the filled seats (equivalent): Failed:     0, Passed:    90
+== M4b no stop when seats run out: Failed:     4, Passed:    86
+A removed learner is not promoted later, even after regaining eligibility
+A repeated drop never triggers a second promotion
+Dropping promotes the earliest waitlisted learner
+Parallel repeated drops promote exactly one learner
+== M5 duplicate enroll not detected: Failed:     4, Passed:    86
+A duplicate request from a waitlisted learner keeps a single entry and its position
+A duplicate request from an enrolled learner creates no new record
+A duplicate request made by the registrar is rejected the same way
+Parallel duplicate requests from one learner create a single registration
+== M6 enroll skips prerequisite check: Failed:     7, Passed:    83
+A learner may enroll after the registrar records the missing prerequisite
+A learner missing a prerequisite is not waitlisted when the offering is full
+A learner missing a prerequisite is rejected while seats are available
+Learners missing any prerequisite are rejected(completed: "", missing: "CS101, MA101", __pickleIndex: "7", exampleTags: [])
+Learners missing any prerequisite are rejected(completed: "CS101", missing: "MA101", __pickleIndex: "5", exampleTags: [])
+Learners missing any prerequisite are rejected(completed: "MA101", missing: "CS101", __pickleIndex: "6", exampleTags: [])
+== M7 ownership ignores whose record it is: Failed:     4, Passed:    86
+A learner cannot drop another learner
+A learner cannot enroll another learner
+A learner cannot view another learner's registration or profile
+A learner targeting an unknown learner id gets 403, not 404
+restored

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Centre of the onion: domain model, pure domain services and persistence abstractions.
+    No project references and no package references, by design (DESIGN.md §3.2.1).
+  -->
+  <PropertyGroup>
+    <RootNamespace>CourseRegistration.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CourseRegistration.Tests" />
+  </ItemGroup>
+</Project>

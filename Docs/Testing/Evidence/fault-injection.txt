@@ -1,0 +1,45 @@
+Fault-injection check (NF-02, D-034 item 2), run 2026-12-05 against 164 tests.
+Each line applies one deliberate bug, rebuilds, runs the whole suite, and restores the file (then touches it,
+so the next incremental build recompiles it). M4 survives because it is an equivalent mutant: with no seats
+left, 'continue' skips every remaining candidate exactly as 'break' does. M4b is the real version of that bug.
+Output lists up to 6 of the failing tests per mutation.
+
+== M1 overbooking (< becomes <=): Failed:    18, Passed:   146
+Api.ApiErrorTests.API_02_Registration_errors_carry_their_code_and_extensions
+Api.ApiHappyPathTests.API_01_All_16_operations_succeed_with_the_documented_status_and_Location_headers
+Api.ApiHappyPathTests.API_07_Roster_filters_by_status_and_the_waitlist_is_ordered_with_positions
+Core.EntityTests.UT_OFF_01_HasFreeSeat_at_the_capacity_boundary
+Service.ConcurrencyTests.Mixed_parallel_drops_and_enrolls_keep_the_invariants
+Service.ConcurrencyTests.SVC_CON_01_Fifty_parallel_enrolls_for_ten_seats_never_oversell
+== M2 promotion ignores prerequisites: Failed:     8, Passed:   156
+Core.WaitlistPromotionTests.Plan_promotes_and_skips_as_specified
+Core.WaitlistPromotionTests.UT_WP_09_Plan_is_pure_and_does_not_change_its_inputs
+Service.DropTests.Roster_includes_history_with_reasons_in_status_order
+Service.DropTests.SVC_DRP_03_Ineligible_head_is_skipped_removed_and_persisted
+Service.DropTests.Several_ineligible_learners_are_skipped_in_one_drop_and_the_seat_stays_open_if_nobody_is_eligible
+Service.EnrollTests.SVC_ENR_07_Re_registration_after_leaving_creates_a_new_row_under_the_normal_rules
+== M3 LIFO instead of FIFO: Failed:    14, Passed:   150
+Api.ApiHappyPathTests.API_07_Roster_filters_by_status_and_the_waitlist_is_ordered_with_positions
+Core.WaitlistPromotionTests.Plan_promotes_and_skips_as_specified
+Core.WaitlistPromotionTests.UT_WP_09_Plan_is_pure_and_does_not_change_its_inputs
+Service.ConcurrencyTests.SVC_CON_03_Parallel_repeated_drops_promote_exactly_once
+Service.DropTests.Roster_includes_history_with_reasons_in_status_order
+Service.DropTests.SVC_DRP_02_Drop_promotes_the_head_and_the_queue_moves_up
+== M4 evaluates learners behind the filled seats: Failed:     0, Passed:   164
+== M4b no stop when seats run out: Failed:     7, Passed:   157
+Api.ApiHappyPathTests.API_07_Roster_filters_by_status_and_the_waitlist_is_ordered_with_positions
+Core.WaitlistPromotionTests.Plan_promotes_and_skips_as_specified
+Service.ConcurrencyTests.SVC_CON_03_Parallel_repeated_drops_promote_exactly_once
+Service.DropTests.SVC_DRP_02_Drop_promotes_the_head_and_the_queue_moves_up
+Service.DropTests.SVC_DRP_03_Ineligible_head_is_skipped_removed_and_persisted
+Service.DropTests.SVC_DRP_05_Repeat_drop_or_never_registered_is_NOT_REGISTERED_and_changes_nothing
+== M5 duplicate enroll not detected: Failed:     5, Passed:   159
+Api.ApiErrorTests.API_02_Registration_errors_carry_their_code_and_extensions
+Api.ApiHappyPathTests.API_08_Registration_waitlist_drop_and_roster_responses_never_expose_email
+Service.ConcurrencyTests.SVC_CON_02_Parallel_duplicate_enrolls_create_one_registration
+Service.EnrollTests.SVC_ENR_03_Duplicate_while_enrolled_returns_the_current_registration_and_writes_nothing
+Service.EnrollTests.SVC_ENR_04_Duplicate_while_waitlisted_keeps_the_position_and_writes_nothing
+== M6 enroll skips prerequisite check: Failed:     2, Passed:   162
+Api.ApiErrorTests.API_02_Registration_errors_carry_their_code_and_extensions
+Service.EnrollTests.SVC_ENR_05_Missing_prerequisites_are_rejected_with_seats_free_and_when_full
+restored

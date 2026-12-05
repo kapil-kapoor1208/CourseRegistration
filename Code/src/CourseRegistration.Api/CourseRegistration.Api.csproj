@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!--
+    HTTP edge and composition root. References Service and Core; references Infrastructure
+    only so Program.cs can call AddInfrastructure() (DESIGN.md §3.2.1).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\CourseRegistration.Service\CourseRegistration.Service.csproj" />
+    <ProjectReference Include="..\CourseRegistration.Core\CourseRegistration.Core.csproj" />
+    <ProjectReference Include="..\CourseRegistration.Infrastructure\CourseRegistration.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Swashbuckle.AspNetCore" />
+    <!-- Needed by 'dotnet ef' when the Api is used as the startup project. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,194 @@
+# Course Registration API
+
+A REST API for course enrollment with a capacity limit and a FIFO waitlist. It covers:
+
+- enrolling, and waitlisting when the offering is full;
+- dropping, with automatic promotion from the waitlist;
+- prerequisite checks;
+- concurrency safety.
+
+**Submitted by:** Kapil Kapoor
+
+**Status: Complete (2026-12-05)**
+- **Delivered:** design, API contract, implementation, 164 xUnit tests, and the 59 Gherkin acceptance scenarios (90 runs, counting each outline example row) with their Reqnroll step definitions. Everything passes.
+- **Decisions:** all decisions D-001 to D-044 are accepted (see the [decision log](../Docs/Decision%20Log/DECISION_LOG.md)).
+
+The design, contract and decisions are in [`../Docs`](../Docs):
+
+| Document | What it holds |
+|---|---|
+| [DESIGN.md](../Docs/Design/DESIGN.md) | Architecture, data model, rules, concurrency and security. |
+| [openapi.yaml](../Docs/Design/openapi.yaml) | The API contract and source of truth. A test checks that the runtime Swagger document matches it. |
+| [DECISION_LOG.md](../Docs/Decision%20Log/DECISION_LOG.md) | Every decision, with its origin (candidate or AI). |
+| [Test_Strategy.md](../Docs/Testing/Test_Strategy.md), [Test_Cases.md](../Docs/Testing/Test_Cases.md), [Traceability_Matrix.md](../Docs/Testing/Traceability_Matrix.md) | How the work is tested. |
+| [AI-Usage.md](../Docs/AI-Usage.md) | Prompts, AI errors that were caught, and verification evidence. |
+| [LIMITATIONS.md](LIMITATIONS.md) | Known limitations and residual risks. |
+
+The [root README](../README.md) also describes the `Code/` and `Docs/` folders. It repeats the content of this file with paths relative to the repository root. If you change one, change the other.
+
+## Prerequisites
+
+- **.NET 10 SDK.** [`global.json`](global.json) pins 10.0.404 and allows newer feature bands.
+- **Nothing else is needed for Development and the tests.** Both use the EF Core InMemory provider.
+- **Optional:** SQL Server or LocalDB, only to apply the migration.
+
+## Solution layout
+
+The architecture is Onion: dependencies point inwards, and `Core` references nothing.
+
+```
+src/
+  CourseRegistration.Core            Entities, lifecycle transitions, pure domain rules
+                                     (PrerequisitePolicy, WaitlistPromotion),
+                                     Result/Error, repository interfaces
+  CourseRegistration.Service         Use cases: locks, load, apply Core rules, one SaveChanges, retry
+  CourseRegistration.Infrastructure  EF Core DbContext, configurations, repositories, SQL Server migration
+  CourseRegistration.Api             Controllers, ProblemDetails, authentication and authorization, Swagger
+tests/
+  CourseRegistration.Tests            xUnit: Core, Service, Infrastructure, API, architecture and contract tests
+  CourseRegistration.AcceptanceTests  Reqnroll acceptance tests: 8 Gherkin features (59 scenarios, 90 runs) and their step definitions
+```
+
+## Build, run and test
+
+Run these from this folder (`Code/`):
+
+```bash
+dotnet build                                   # warnings are errors; analyzers at latest-recommended
+dotnet run --project src/CourseRegistration.Api --launch-profile https
+dotnet test                                    # everything: 164 xUnit tests + 90 acceptance scenario runs
+dotnet test tests/CourseRegistration.AcceptanceTests   # only the Gherkin acceptance scenarios
+dotnet test --filter "Category=concurrency"    # concurrency tests in both suites
+dotnet test --filter "Category=smoke"          # fast acceptance subset; also AC1 to AC6, security, production, learner-identity
+dotnet test --filter "FullyQualifiedName~CourseRegistration.Tests.Core"   # one area: Core, Service, Infrastructure, Api
+dotnet test --settings tests/coverage.runsettings --collect:"XPlat Code Coverage"   # line coverage
+```
+
+The API listens on `https://localhost:5001` and `http://localhost:5000`. If the HTTPS development certificate is not trusted, run `dotnet dev-certs https --trust` once, or pass `-k` to curl.
+
+**Swagger UI:** <https://localhost:5001/swagger>. It is served in Development and Testing only. Click **Authorize** and paste one of the tokens below.
+
+## Authentication in Development
+
+Development uses fixed bearer tokens from [`appsettings.Development.json`](src/CourseRegistration.Api/appsettings.Development.json). They are **fake placeholders and not secrets**. The app refuses to start if they are configured in any other environment.
+
+Each learner token signs in as one of the [seeded learners](#seeded-data). The API links a token to a learner record by its email claim, so `GET /api/learners/me` returns that learner.
+
+| Token | Email claim | Role | Signs in as | Completed courses (seeded) |
+|---|---|---|---|---|
+| `dev-admin-token` | registrar@example.test | Admin | The registrar; there is no learner record, so `GET /api/learners/me` returns 404 | — |
+| `dev-learner-a-token` | learner.a@example.test | Learner | Learner 1 (Learner A) | `CS101` |
+| `dev-learner-b-token` | learner.b@example.test | Learner | Learner 2 (Learner B) | none |
+| `dev-learner-c-token` | learner.c@example.test | Learner | Learner 3 (Learner C) | `CS101` |
+| `dev-learner-d-token` | learner.d@example.test | Learner | Learner 4 (Learner D) | `CS101` |
+
+A Learner token can act only on its own learner id, for example `{"learnerId":3}` with `dev-learner-c-token`. Any other id returns `403 FORBIDDEN`. The Admin token can act on any learner.
+
+Every endpoint needs a token; there is no anonymous access. In Production the API validates JWTs from an OIDC provider instead. Set `Authentication:Jwt:Authority` and `Audience`; the API reads the `email` and `roles` claims.
+
+### Seeded data
+
+On each start in Development, the InMemory database is empty and is seeded with:
+
+- **Courses:**
+  - `CS101` Introduction to Programming.
+  - `CS201` Data Structures, which requires `CS101`.
+  - `CS401` Advanced Algorithms, which requires `CS101`.
+- **Offering 1:** `CS201`, term `2027-Spring`, capacity **2**.
+- **Offering 2:** `CS401`, term `2027-Spring`, capacity **2**.
+
+| Learner id | Email | Completed | Development token |
+|---|---|---|---|
+| 1 | learner.a@example.test | `CS101` | `dev-learner-a-token` |
+| 2 | learner.b@example.test | nothing | `dev-learner-b-token` |
+| 3 | learner.c@example.test | `CS101` | `dev-learner-c-token` |
+| 4 | learner.d@example.test | `CS101` | `dev-learner-d-token` |
+
+Learners A, C and D are eligible for both offerings, and B is eligible for neither until the registrar records `CS101`. Three eligible learners and a capacity of 2 are enough to show the waitlist and promotion without creating any data first.
+
+## Walkthrough: enroll, waitlist, drop and promotion
+
+This sequence was run against a freshly started API. The status code and key output of each step are shown after `#`. The shell variables are for bash; in PowerShell, use `curl.exe` and `$B="..."`.
+
+```bash
+B=https://localhost:5001
+ADMIN="Authorization: Bearer dev-admin-token"
+A="Authorization: Bearer dev-learner-a-token"
+LB="Authorization: Bearer dev-learner-b-token"
+LC="Authorization: Bearer dev-learner-c-token"
+LD="Authorization: Bearer dev-learner-d-token"
+J="Content-Type: application/json"
+
+# 1. Learner B has not completed CS101, so they are rejected, not waitlisted.
+curl -sk -X POST $B/api/offerings/1/registrations -H "$LB" -H "$J" -d '{"learnerId":2}'
+#    422 PREREQUISITES_NOT_MET  "missingPrerequisites":["CS101"]
+
+# 2. Learners A and C take the two seats of offering 1 (CS201). Learner D is waitlisted.
+curl -sk -X POST $B/api/offerings/1/registrations -H "$A"  -H "$J" -d '{"learnerId":1}'   # 201 "status":"Enrolled"
+curl -sk -X POST $B/api/offerings/1/registrations -H "$LC" -H "$J" -d '{"learnerId":3}'   # 201 "status":"Enrolled"
+curl -sk -X POST $B/api/offerings/1/registrations -H "$LD" -H "$J" -d '{"learnerId":4}'   # 201 "status":"Waitlisted","waitlistPosition":1
+
+# 3. Enrolling twice is reported, not duplicated.
+curl -sk -X POST $B/api/offerings/1/registrations -H "$A" -H "$J" -d '{"learnerId":1}'
+#    409 ALREADY_ENROLLED, with "currentRegistration"
+
+# 4. A drops. The head of the waitlist (D) is promoted in the same operation.
+curl -sk -X DELETE $B/api/offerings/1/registrations/1 -H "$A"
+#    200 "newStatus":"Dropped","promoted":{"learnerId":4,...},"seats":{"capacity":2,"enrolledCount":2,"waitlistCount":0,...}
+
+# 5. A repeat drop changes nothing.
+curl -sk -X DELETE $B/api/offerings/1/registrations/1 -H "$A"      # 404 NOT_REGISTERED
+
+# 6. Seat counts, waitlist and roster (the roster keeps history and reasons).
+curl -sk $B/api/offerings/1 -H "$A"
+curl -sk $B/api/offerings/1/waitlist -H "$ADMIN"
+curl -sk $B/api/offerings/1/registrations -H "$ADMIN"              # D shows "statusReason":"PromotedFromWaitlist"
+
+# 7. A learner cannot act on another learner's registration.
+curl -sk $B/api/offerings/1/registrations/1 -H "$LB"               # 403 FORBIDDEN
+
+# 8. The registrar records CS101 for B, who can then enroll in offering 2 (CS401).
+curl -sk -X PUT  $B/api/learners/2/completed-courses -H "$ADMIN" -H "$J" -d '{"completedCourseCodes":["CS101"]}'   # 200
+curl -sk -X POST $B/api/offerings/2/registrations -H "$LB" -H "$J" -d '{"learnerId":2}'      # 201 "status":"Enrolled"
+```
+
+Every error is an RFC 9457 `application/problem+json` response with a stable `code`, such as `PREREQUISITES_NOT_MET`, `ALREADY_ENROLLED`, `NOT_REGISTERED` or `VALIDATION_FAILED`. The full list is in `openapi.yaml`.
+
+## Configuration outside Development
+
+| Key | Purpose |
+|---|---|
+| `ConnectionStrings:CourseRegistration` | SQL Server connection string. Required outside Development and Testing. Supply it from a secret store, never from source. |
+| `Authentication:Jwt:Authority`, `Authentication:Jwt:Audience` | OIDC issuer and API audience. Both are required. |
+| `Swagger:Enabled` | Defaults to `true` in Development and Testing and `false` elsewhere. |
+
+## Database migration (SQL Server)
+
+The initial migration is in [`src/CourseRegistration.Infrastructure/Migrations`](src/CourseRegistration.Infrastructure/Migrations). The generated script is checked in at [`Docs/Testing/Evidence/InitialCreate.sql`](../Docs/Testing/Evidence/InitialCreate.sql). It includes:
+
+- the capacity `CHECK` constraint;
+- the unique course code and learner email indexes;
+- the filtered unique index that allows only one active registration per learner and offering.
+
+```bash
+dotnet tool restore                      # restores the pinned dotnet-ef
+dotnet ef migrations script --idempotent \
+  --project src/CourseRegistration.Infrastructure --startup-project src/CourseRegistration.Infrastructure \
+  --output InitialCreate.sql
+
+# To apply it to a database, point the design-time factory at it (the default is LocalDB):
+COURSEREGISTRATION_MIGRATIONS_CONNECTION="Server=...;Database=CourseRegistration;..." \
+  dotnet ef database update --project src/CourseRegistration.Infrastructure --startup-project src/CourseRegistration.Infrastructure
+```
+
+## Test evidence
+
+These files are in [`Docs/Testing/Evidence`](../Docs/Testing/Evidence):
+
+| File | Contents |
+|---|---|
+| `test-run.txt` | Latest full run: 164 xUnit tests and 90 acceptance scenario runs passed, 0 failed. |
+| `coverage.cobertura.xml` | Line coverage: Core 99%, Service 96%, Infrastructure 99% (migrations excluded), Api 92%; 95% overall. |
+| `fault-injection.txt` | Six deliberate bugs, such as overbooking, LIFO order, skipped prerequisite checks and undetected duplicates. Each one makes named xUnit tests fail. |
+| `fault-injection-acceptance.txt` | The same bugs plus a broken ownership check, run against the acceptance scenarios. Each one makes named scenarios fail. |
+| `InitialCreate.sql` | The generated SQL Server schema. |

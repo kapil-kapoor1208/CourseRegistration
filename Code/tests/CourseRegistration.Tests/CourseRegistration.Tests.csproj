@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- xUnit tests, in folders that mirror the layers: Core/, Service/, Infrastructure/, Api/, Support/. -->
+  <PropertyGroup>
+    <!--
+      CA1707: test names describe behaviour, so underscores are intentional.
+      CA1515/CA2007/CA1861: public test types, no ConfigureAwait and inline arrays are normal in xUnit tests.
+      CA1001/CA1063/CA1816: fixtures are disposed by xUnit's IAsyncLifetime, which the analyzers do not see.
+      CA1859: tests deliberately hold implementations through the Core interfaces they implement.
+    -->
+    <NoWarn>$(NoWarn);CA1707;CA1515;CA2007;CA1861;CA1001;CA1063;CA1816;CA1859</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\CourseRegistration.Api\CourseRegistration.Api.csproj" />
+    <ProjectReference Include="..\..\src\CourseRegistration.Service\CourseRegistration.Service.csproj" />
+    <ProjectReference Include="..\..\src\CourseRegistration.Core\CourseRegistration.Core.csproj" />
+    <ProjectReference Include="..\..\src\CourseRegistration.Infrastructure\CourseRegistration.Infrastructure.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

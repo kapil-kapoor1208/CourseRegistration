@@ -1,0 +1,905 @@
+openapi: 3.0.3
+info:
+  title: Course Registration API
+  version: 1.1.0
+  description: |
+    Enrollment, drop, and FIFO waitlist promotion for course offerings, with a
+    minimal course catalog and learner registry to support them.
+
+    **Policies** (see DESIGN.md §2):
+    - A learner is identified by a unique email (case-insensitive). `learnerId`
+      is the key used in URLs.
+    - A learner is eligible when their completed course codes include all of the
+      course's prerequisite codes (case-insensitive).
+    - Ineligible learners are rejected at request time (422) and never waitlisted.
+    - A waitlisted learner found ineligible when they reach the head of the
+      queue is **skipped and removed** (status `RemovedIneligible`). Promotion
+      then continues with the next learner.
+    - A learner has at most one active (`Enrolled` or `Waitlisted`) registration
+      per offering.
+
+    **Authentication** (see DESIGN.md §8): every endpoint requires
+    `Authorization: Bearer <token>`.
+    - *Development:* static tokens from `appsettings.Development.json`, for
+      example `dev-admin-token` or `dev-learner-a-token`. This scheme is never
+      enabled in Production.
+    - *Production:* a JWT access token from the organization's OpenID Connect
+      provider, carrying `email` and `roles` claims.
+
+    **Authorization:** each operation states its access level.
+    - `Any`: any authenticated user.
+    - `Admin`: the `Admin` role.
+    - `SelfOrAdmin`: a `Learner` acting on their own `learnerId` (matched by
+      token email), or an `Admin`.
+
+    All errors are `application/problem+json` (RFC 9457) with a machine-readable
+    `code` extension. Check order: 401 → 403 (role) → 400 → 403 (ownership) →
+    404 → 409/422.
+servers:
+  - url: https://localhost:5001
+    description: Local development (EF Core InMemory, development bearer tokens)
+security:
+  - bearerAuth: []
+tags:
+  - name: Catalog
+    description: Minimal course and offering catalog (create and read only).
+  - name: Learners
+    description: Learners, identified by unique email, and their completed courses.
+  - name: Registrations
+    description: Enroll, drop, and waitlist for an offering.
+
+paths:
+  /api/courses:
+    get:
+      tags: [Catalog]
+      operationId: listCourses
+      summary: List courses
+      description: '**Access:** Any.'
+      x-access: Any
+      responses:
+        '200':
+          description: All courses.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Course' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Catalog]
+      operationId: createCourse
+      summary: Create a course
+      description: '**Access:** Admin.'
+      x-access: Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateCourseRequest' }
+            example:
+              code: CS201
+              title: Data Structures
+              prerequisiteCourseCodes: [CS101]
+      responses:
+        '201':
+          description: Course created.
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new course.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Course' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: A course with this code already exists (`COURSE_CODE_EXISTS`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: A prerequisite code does not exist in the catalog (`UNKNOWN_PREREQUISITE`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /api/courses/{courseCode}:
+    parameters:
+      - $ref: '#/components/parameters/CourseCode'
+    get:
+      tags: [Catalog]
+      operationId: getCourse
+      summary: Get a course
+      description: '**Access:** Any.'
+      x-access: Any
+      responses:
+        '200':
+          description: The course.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Course' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/offerings:
+    get:
+      tags: [Catalog]
+      operationId: listOfferings
+      summary: List offerings with seat counts
+      description: '**Access:** Any.'
+      x-access: Any
+      parameters:
+        - name: courseCode
+          in: query
+          required: false
+          description: Only offerings of this course.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Offerings.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Offering' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Catalog]
+      operationId: createOffering
+      summary: Create an offering of a course
+      description: '**Access:** Admin.'
+      x-access: Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOfferingRequest' }
+            example:
+              courseCode: CS201
+              term: 2027-Spring
+              capacity: 30
+      responses:
+        '201':
+          description: Offering created.
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new offering.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offering' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/offerings/{offeringId}:
+    parameters:
+      - $ref: '#/components/parameters/OfferingId'
+    get:
+      tags: [Catalog]
+      operationId: getOffering
+      summary: Get an offering with capacity, enrolled, and waitlist counts
+      description: '**Access:** Any.'
+      x-access: Any
+      responses:
+        '200':
+          description: The offering.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Offering' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/learners:
+    get:
+      tags: [Learners]
+      operationId: findLearnersByEmail
+      summary: Look up a learner by email
+      description: |
+        **Access:** Admin. Exact, case-insensitive match. Returns an empty array
+        when there is no match.
+      x-access: Admin
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string, format: email, maxLength: 254 }
+      responses:
+        '200':
+          description: Zero or one learner.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 1
+                items: { $ref: '#/components/schemas/Learner' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Learners]
+      operationId: createLearner
+      summary: Create a learner
+      description: |
+        **Access:** Admin. The email is trimmed, lower-cased, must be unique
+        (case-insensitive), and cannot be changed later.
+      x-access: Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateLearnerRequest' }
+            example:
+              email: learner.a@example.test
+              displayName: Learner A
+              completedCourseCodes: [CS101]
+      responses:
+        '201':
+          description: Learner created.
+          headers:
+            Location:
+              schema: { type: string }
+              description: URL of the new learner.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Learner' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`LEARNER_EMAIL_EXISTS`: a learner with this email already exists.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://errors.course-registration.local/learner-email-exists
+                title: Learner email already exists
+                status: 409
+                code: LEARNER_EMAIL_EXISTS
+                detail: A learner with this email already exists.
+
+  /api/learners/me:
+    get:
+      tags: [Learners]
+      operationId: getCurrentLearner
+      summary: Get the caller's own learner record
+      description: |
+        **Access:** Any. The record is resolved from the token's email claim.
+        Returns 404 `LEARNER_NOT_FOUND` when no learner record has that email,
+        for example an Admin-only user or a learner not yet registered.
+      x-access: Any
+      responses:
+        '200':
+          description: The caller's learner record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Learner' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/learners/{learnerId}:
+    parameters:
+      - $ref: '#/components/parameters/LearnerId'
+    get:
+      tags: [Learners]
+      operationId: getLearner
+      summary: Get a learner
+      description: '**Access:** SelfOrAdmin.'
+      x-access: SelfOrAdmin
+      responses:
+        '200':
+          description: The learner.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Learner' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/learners/{learnerId}/completed-courses:
+    parameters:
+      - $ref: '#/components/parameters/LearnerId'
+    put:
+      tags: [Learners]
+      operationId: replaceCompletedCourses
+      summary: Replace the learner's completed courses
+      description: |
+        **Access:** Admin. Learners cannot declare their own completions.
+
+        Replaces the whole set. This can make a waitlisted learner ineligible.
+        That is detected only when they reach the head of the waitlist, where
+        they are skipped and removed. Existing enrollments are not affected.
+      x-access: Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateCompletedCoursesRequest' }
+            example:
+              completedCourseCodes: []
+      responses:
+        '200':
+          description: Updated learner.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Learner' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/offerings/{offeringId}/registrations:
+    parameters:
+      - $ref: '#/components/parameters/OfferingId'
+    post:
+      tags: [Registrations]
+      operationId: enroll
+      summary: Enroll a learner, or add them to the waitlist if the offering is full
+      description: |
+        **Access:** SelfOrAdmin. A `Learner` may enroll only their own
+        `learnerId`; an `Admin` may enroll any learner.
+
+        - Seat available and eligible → `201`, status `Enrolled`.
+        - Full and eligible → `201`, status `Waitlisted` with `waitlistPosition`.
+        - Already enrolled or waitlisted → `409`, no new record, current registration returned.
+        - Prerequisites missing → `422`, not waitlisted.
+      x-access: SelfOrAdmin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnrollRequest' }
+            example:
+              learnerId: 101
+      responses:
+        '201':
+          description: Registration created (enrolled or waitlisted).
+          headers:
+            Location:
+              schema: { type: string }
+              description: /api/offerings/{offeringId}/registrations/{learnerId}
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registration' }
+              examples:
+                enrolled:
+                  value:
+                    id: 1
+                    offeringId: 7
+                    learnerId: 101
+                    status: Enrolled
+                    waitlistPosition: null
+                    createdAt: '2026-12-05T10:00:00Z'
+                    statusChangedAt: '2026-12-05T10:00:00Z'
+                    statusReason: null
+                waitlisted:
+                  value:
+                    id: 31
+                    offeringId: 7
+                    learnerId: 205
+                    status: Waitlisted
+                    waitlistPosition: 1
+                    createdAt: '2026-12-05T10:05:00Z'
+                    statusChangedAt: '2026-12-05T10:05:00Z'
+                    statusReason: null
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenNotSelf' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            `ALREADY_ENROLLED` or `ALREADY_WAITLISTED` (with `currentRegistration`), or
+            `CONCURRENCY_CONFLICT` after bounded retries.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://errors.course-registration.local/already-waitlisted
+                title: Learner is already on the waitlist
+                status: 409
+                code: ALREADY_WAITLISTED
+                detail: Learner 205 is already waitlisted for offering 7 at position 1.
+                currentRegistration:
+                  id: 31
+                  offeringId: 7
+                  learnerId: 205
+                  status: Waitlisted
+                  waitlistPosition: 1
+                  createdAt: '2026-12-05T10:05:00Z'
+                  statusChangedAt: '2026-12-05T10:05:00Z'
+                  statusReason: null
+        '422':
+          description: '`PREREQUISITES_NOT_MET`: the learner is not eligible and was not waitlisted.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://errors.course-registration.local/prerequisites-not-met
+                title: Prerequisites not met
+                status: 422
+                code: PREREQUISITES_NOT_MET
+                detail: Learner 150 has not completed all prerequisites for CS201.
+                missingPrerequisites: [CS101]
+    get:
+      tags: [Registrations]
+      operationId: listRegistrations
+      summary: List registrations (roster and history) for an offering
+      description: '**Access:** Admin.'
+      x-access: Admin
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter by status. Omit to return all registrations, including history.
+          schema: { $ref: '#/components/schemas/RegistrationStatus' }
+      responses:
+        '200':
+          description: Registrations, ordered by status then queue order or creation time.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Registration' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/offerings/{offeringId}/registrations/{learnerId}:
+    parameters:
+      - $ref: '#/components/parameters/OfferingId'
+      - $ref: '#/components/parameters/LearnerId'
+    get:
+      tags: [Registrations]
+      operationId: getActiveRegistration
+      summary: Get the learner's active registration (and waitlist position)
+      description: '**Access:** SelfOrAdmin.'
+      x-access: SelfOrAdmin
+      responses:
+        '200':
+          description: The active registration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registration' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenNotSelf' }
+        '404':
+          description: '`OFFERING_NOT_FOUND`, `LEARNER_NOT_FOUND`, or `NOT_REGISTERED` (no active registration).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      tags: [Registrations]
+      operationId: drop
+      summary: Drop an enrolled learner (promotes from the waitlist), or remove a learner from the waitlist
+      description: |
+        **Access:** SelfOrAdmin.
+
+        - Enrolled → `Dropped`. The seat opens and the earliest eligible waitlisted
+          learner is promoted. Ineligible learners at the head are skipped and removed.
+        - Waitlisted → `LeftWaitlist`. No seat opens and no promotion happens.
+        - No active registration (including a repeated drop) → `404 NOT_REGISTERED`, state unchanged.
+      x-access: SelfOrAdmin
+      responses:
+        '200':
+          description: Drop applied. The response lists every side effect.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DropResult' }
+              example:
+                offeringId: 7
+                learnerId: 101
+                previousStatus: Enrolled
+                newStatus: Dropped
+                promoted:
+                  learnerId: 206
+                  registrationId: 32
+                skipped:
+                  - learnerId: 205
+                    registrationId: 31
+                    reason: PREREQUISITES_NOT_MET
+                    missingPrerequisites: [CS101]
+                seats:
+                  capacity: 30
+                  enrolledCount: 30
+                  waitlistCount: 4
+                  seatsAvailable: 0
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenNotSelf' }
+        '404':
+          description: '`OFFERING_NOT_FOUND`, `LEARNER_NOT_FOUND`, or `NOT_REGISTERED`.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: https://errors.course-registration.local/not-registered
+                title: No active registration
+                status: 404
+                code: NOT_REGISTERED
+                detail: Learner 101 has no active registration for offering 7.
+        '409':
+          description: '`CONCURRENCY_CONFLICT` after bounded retries.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /api/offerings/{offeringId}/waitlist:
+    parameters:
+      - $ref: '#/components/parameters/OfferingId'
+    get:
+      tags: [Registrations]
+      operationId: getWaitlist
+      summary: Get the waitlist in FIFO order
+      description: |
+        **Access:** Admin. Learners see their own position through
+        `GET /api/offerings/{offeringId}/registrations/{learnerId}`.
+      x-access: Admin
+      responses:
+        '200':
+          description: Waitlist entries; position 1 is promoted next if eligible.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Waitlist' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Send `Authorization: Bearer <token>`.
+
+        - **Development** (`DevBearerToken` scheme): an opaque static token
+          configured in `appsettings.Development.json`, mapped to an email and
+          roles. Sample tokens: `dev-admin-token` (Admin), and `dev-learner-a-token`,
+          `dev-learner-b-token`, `dev-learner-c-token` and `dev-learner-d-token`
+          (Learner). These are not valid in Production.
+        - **Production** (`JwtBearer` scheme): a JWT access token issued by the
+          organization's OpenID Connect provider for audience
+          `api://course-registration`. It must carry an `email` (or
+          `preferred_username`) claim and a `roles` claim (`Admin` and/or
+          `Learner`). Signature, issuer, audience, and lifetime are validated.
+
+  parameters:
+    OfferingId:
+      name: offeringId
+      in: path
+      required: true
+      schema: { type: integer, format: int32, minimum: 1 }
+    LearnerId:
+      name: learnerId
+      in: path
+      required: true
+      schema: { type: integer, format: int32, minimum: 1 }
+    CourseCode:
+      name: courseCode
+      in: path
+      required: true
+      description: Case-insensitive course code.
+      schema: { type: string, pattern: '^[A-Za-z0-9-]{2,20}$' }
+
+  responses:
+    BadRequest:
+      description: '`VALIDATION_FAILED`: malformed body, invalid field values, or a malformed id in the URL (see `errors`).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://errors.course-registration.local/validation-failed
+            title: One or more validation errors occurred
+            status: 400
+            code: VALIDATION_FAILED
+            errors:
+              learnerId: [learnerId must be a positive integer.]
+    Unauthorized:
+      description: '`UNAUTHENTICATED`: the bearer token is missing, malformed, unknown, or expired.'
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+          description: 'Bearer challenge, for example `Bearer error="invalid_token"`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://errors.course-registration.local/unauthenticated
+            title: Authentication required
+            status: 401
+            code: UNAUTHENTICATED
+    Forbidden:
+      description: '`FORBIDDEN`: the caller is authenticated but lacks the required role.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://errors.course-registration.local/forbidden
+            title: Forbidden
+            status: 403
+            code: FORBIDDEN
+            detail: This operation requires the Admin role.
+    ForbiddenNotSelf:
+      description: |
+        `FORBIDDEN`: a `Learner` targeted a `learnerId` other than their own, or
+        their token email has no learner record. This is checked before
+        existence, so it does not reveal whether that learner exists.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://errors.course-registration.local/forbidden
+            title: Forbidden
+            status: 403
+            code: FORBIDDEN
+            detail: Learners may act only on their own registrations.
+    NotFound:
+      description: '`COURSE_NOT_FOUND`, `OFFERING_NOT_FOUND`, or `LEARNER_NOT_FOUND`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: https://errors.course-registration.local/offering-not-found
+            title: Offering not found
+            status: 404
+            code: OFFERING_NOT_FOUND
+            detail: Offering 999 does not exist.
+
+  schemas:
+    CourseCode:
+      type: string
+      pattern: '^[A-Za-z0-9-]{2,20}$'
+      description: Stored and returned upper-case.
+      example: CS201
+
+    Email:
+      type: string
+      format: email
+      maxLength: 254
+      description: Unique per learner (case-insensitive). Stored trimmed and lower-cased.
+      example: learner.a@example.test
+
+    CreateCourseRequest:
+      type: object
+      required: [code, title]
+      additionalProperties: false
+      properties:
+        code: { $ref: '#/components/schemas/CourseCode' }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        prerequisiteCourseCodes:
+          type: array
+          uniqueItems: true
+          maxItems: 20
+          default: []
+          items: { $ref: '#/components/schemas/CourseCode' }
+          description: Each code must already exist in the catalog and must not be the course itself.
+
+    Course:
+      type: object
+      required: [code, title, prerequisiteCourseCodes]
+      properties:
+        code: { $ref: '#/components/schemas/CourseCode' }
+        title: { type: string }
+        prerequisiteCourseCodes:
+          type: array
+          items: { $ref: '#/components/schemas/CourseCode' }
+
+    CreateOfferingRequest:
+      type: object
+      required: [courseCode, term, capacity]
+      additionalProperties: false
+      properties:
+        courseCode: { $ref: '#/components/schemas/CourseCode' }
+        term: { type: string, minLength: 1, maxLength: 50, example: 2027-Spring }
+        capacity: { type: integer, format: int32, minimum: 1, maximum: 1000 }
+
+    SeatCounts:
+      type: object
+      required: [capacity, enrolledCount, waitlistCount, seatsAvailable]
+      properties:
+        capacity: { type: integer, format: int32 }
+        enrolledCount: { type: integer, format: int32 }
+        waitlistCount: { type: integer, format: int32 }
+        seatsAvailable:
+          type: integer
+          format: int32
+          description: capacity − enrolledCount (never negative).
+
+    Offering:
+      type: object
+      required: [id, courseCode, courseTitle, term, prerequisiteCourseCodes, seats]
+      properties:
+        id: { type: integer, format: int32 }
+        courseCode: { $ref: '#/components/schemas/CourseCode' }
+        courseTitle: { type: string }
+        term: { type: string }
+        prerequisiteCourseCodes:
+          type: array
+          items: { $ref: '#/components/schemas/CourseCode' }
+        seats: { $ref: '#/components/schemas/SeatCounts' }
+
+    CreateLearnerRequest:
+      type: object
+      required: [email, displayName]
+      additionalProperties: false
+      properties:
+        email: { $ref: '#/components/schemas/Email' }
+        displayName: { type: string, minLength: 1, maxLength: 100 }
+        completedCourseCodes:
+          type: array
+          uniqueItems: true
+          maxItems: 200
+          default: []
+          items: { $ref: '#/components/schemas/CourseCode' }
+
+    UpdateCompletedCoursesRequest:
+      type: object
+      required: [completedCourseCodes]
+      additionalProperties: false
+      properties:
+        completedCourseCodes:
+          type: array
+          uniqueItems: true
+          maxItems: 200
+          items: { $ref: '#/components/schemas/CourseCode' }
+
+    Learner:
+      type: object
+      required: [id, email, displayName, completedCourseCodes]
+      properties:
+        id: { type: integer, format: int32 }
+        email: { $ref: '#/components/schemas/Email' }
+        displayName: { type: string }
+        completedCourseCodes:
+          type: array
+          items: { $ref: '#/components/schemas/CourseCode' }
+
+    EnrollRequest:
+      type: object
+      required: [learnerId]
+      additionalProperties: false
+      properties:
+        learnerId:
+          type: integer
+          format: int32
+          minimum: 1
+          description: For a `Learner` caller, this must be their own id (see `GET /api/learners/me`).
+
+    RegistrationStatus:
+      type: string
+      enum: [Enrolled, Waitlisted, Dropped, LeftWaitlist, RemovedIneligible]
+      description: |
+        Active: `Enrolled`, `Waitlisted`. Terminal: `Dropped` (left after enrolling),
+        `LeftWaitlist` (left while waiting), `RemovedIneligible` (skipped at the head
+        of the waitlist because prerequisites were missing).
+
+    Registration:
+      type: object
+      required: [id, offeringId, learnerId, status, createdAt, statusChangedAt]
+      properties:
+        id: { type: integer, format: int32 }
+        offeringId: { type: integer, format: int32 }
+        learnerId: { type: integer, format: int32 }
+        status: { $ref: '#/components/schemas/RegistrationStatus' }
+        waitlistPosition:
+          type: integer
+          format: int32
+          nullable: true
+          minimum: 1
+          description: 1-based position, computed from FIFO order. Set only when `Waitlisted`.
+        createdAt: { type: string, format: date-time }
+        statusChangedAt: { type: string, format: date-time }
+        statusReason:
+          type: string
+          nullable: true
+          description: For example `PromotedFromWaitlist`, or the missing prerequisites for `RemovedIneligible`.
+
+    PromotedLearner:
+      type: object
+      required: [learnerId, registrationId]
+      properties:
+        learnerId: { type: integer, format: int32 }
+        registrationId: { type: integer, format: int32 }
+
+    SkippedLearner:
+      type: object
+      required: [learnerId, registrationId, reason, missingPrerequisites]
+      properties:
+        learnerId: { type: integer, format: int32 }
+        registrationId: { type: integer, format: int32 }
+        reason:
+          type: string
+          enum: [PREREQUISITES_NOT_MET]
+        missingPrerequisites:
+          type: array
+          items: { $ref: '#/components/schemas/CourseCode' }
+
+    DropResult:
+      type: object
+      required: [offeringId, learnerId, previousStatus, newStatus, skipped, seats]
+      properties:
+        offeringId: { type: integer, format: int32 }
+        learnerId: { type: integer, format: int32 }
+        previousStatus:
+          type: string
+          enum: [Enrolled, Waitlisted]
+        newStatus:
+          type: string
+          enum: [Dropped, LeftWaitlist]
+        promoted:
+          allOf:
+            - $ref: '#/components/schemas/PromotedLearner'
+          nullable: true
+          description: The learner promoted into the freed seat, or null if none was eligible or nobody was waiting.
+        skipped:
+          type: array
+          description: Waitlisted learners removed as ineligible during this promotion, in queue order.
+          items: { $ref: '#/components/schemas/SkippedLearner' }
+        seats: { $ref: '#/components/schemas/SeatCounts' }
+
+    WaitlistEntry:
+      type: object
+      required: [position, learnerId, registrationId, queuedAt]
+      properties:
+        position: { type: integer, format: int32, minimum: 1 }
+        learnerId: { type: integer, format: int32 }
+        registrationId: { type: integer, format: int32 }
+        queuedAt: { type: string, format: date-time }
+
+    Waitlist:
+      type: object
+      required: [offeringId, entries]
+      properties:
+        offeringId: { type: integer, format: int32 }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/WaitlistEntry' }
+
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_FAILED
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - COURSE_NOT_FOUND
+        - OFFERING_NOT_FOUND
+        - LEARNER_NOT_FOUND
+        - COURSE_CODE_EXISTS
+        - LEARNER_EMAIL_EXISTS
+        - UNKNOWN_PREREQUISITE
+        - ALREADY_ENROLLED
+        - ALREADY_WAITLISTED
+        - PREREQUISITES_NOT_MET
+        - NOT_REGISTERED
+        - CONCURRENCY_CONFLICT
+
+    Problem:
+      type: object
+      description: RFC 9457 problem details with extensions.
+      required: [title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer, format: int32 }
+        detail: { type: string }
+        instance: { type: string }
+        code: { $ref: '#/components/schemas/ErrorCode' }
+        errors:
+          type: object
+          description: Field-level validation messages (VALIDATION_FAILED only).
+          additionalProperties:
+            type: array
+            items: { type: string }
+        missingPrerequisites:
+          type: array
+          description: Present for PREREQUISITES_NOT_MET.
+          items: { $ref: '#/components/schemas/CourseCode' }
+        currentRegistration:
+          $ref: '#/components/schemas/Registration'

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Application layer: orchestrates use cases (lock, load, decide via Core, save once, retry).
+    Depends on Core only. No ASP.NET Core or EF Core references (DESIGN.md §3.2.1).
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\CourseRegistration.Core\CourseRegistration.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CourseRegistration.Tests" />
+  </ItemGroup>
+</Project>
