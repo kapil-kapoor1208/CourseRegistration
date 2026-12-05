@@ -101,6 +101,63 @@ tests/
   CourseRegistration.AcceptanceTests  Reqnroll acceptance tests: 8 Gherkin features (59 scenarios, 90 runs) and their step definitions
 ```
 
+## Data model
+
+Six tables. The full design, with every constraint, is in [DESIGN.md section 4](Docs/Design/DESIGN.md#4-data-model), and the generated SQL Server schema is in [InitialCreate.sql](Docs/Testing/Evidence/InitialCreate.sql).
+
+```mermaid
+erDiagram
+    COURSE ||--o{ COURSE_PREREQUISITE : requires
+    COURSE ||--o{ OFFERING : "is offered as"
+    LEARNER ||--o{ LEARNER_COMPLETED_COURSE : "has completed"
+    OFFERING ||--o{ REGISTRATION : has
+    LEARNER ||--o{ REGISTRATION : makes
+
+    COURSE {
+        int Id PK
+        string Code UK "upper-case, 2-20 chars"
+        string Title
+    }
+    COURSE_PREREQUISITE {
+        int CourseId PK,FK
+        string PrerequisiteCode PK "must exist in catalog at creation"
+    }
+    OFFERING {
+        int Id PK
+        int CourseId FK
+        string Term
+        int Capacity "1..1000, immutable"
+        long NextQueueNumber "monotonic waitlist ticket"
+        int Version "concurrency token"
+    }
+    LEARNER {
+        int Id PK
+        string Email UK "trimmed, lower-case, max 254, immutable"
+        string DisplayName
+    }
+    LEARNER_COMPLETED_COURSE {
+        int LearnerId PK,FK
+        string CourseCode PK
+    }
+    REGISTRATION {
+        int Id PK
+        int OfferingId FK
+        int LearnerId FK
+        string Status "Enrolled|Waitlisted|Dropped|LeftWaitlist|RemovedIneligible"
+        long QueueNumber "nullable; set when waitlisted"
+        datetime CreatedAt
+        datetime StatusChangedAt
+        string StatusReason "nullable"
+    }
+```
+
+Key points:
+
+- **Counts are computed, not stored.** Enrolled and waitlisted counts come from `Registration` rows, so they cannot drift out of step with the records.
+- **Waitlist order is explicit.** `QueueNumber` comes from `Offering.NextQueueNumber`, incremented in the same unit of work. The position is the rank among the offering's `Waitlisted` rows, so removing an entry never means renumbering.
+- **Rows are never deleted.** A status change keeps the history, which explains every skip and promotion. `Enrolled` and `Waitlisted` are active; `Dropped`, `LeftWaitlist` and `RemovedIneligible` are terminal, and a later request creates a new registration.
+- **Concurrency and integrity.** `Offering.Version` is the concurrency token. SQL Server adds a `CHECK` on capacity, unique indexes on course code and learner email, and a filtered unique index allowing one active registration per learner and offering.
+
 ## Build, run and test
 
 From the repository root (the commands change into `Code/` first):
