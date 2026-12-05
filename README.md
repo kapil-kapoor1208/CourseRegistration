@@ -7,7 +7,7 @@ This is a take-home assessment: a REST API for course enrollment with a capacity
 - prerequisite checks;
 - concurrency safety.
 
-It was built design-first with an AI assistant (Claude Code). Every decision and prompt is recorded.
+It was built design-first with an AI assistant. Every decision and prompt is recorded.
 
 **Submitted by:** Kapil Kapoor
 
